@@ -83,7 +83,7 @@ spec:
                         - ProviderConfig
                         - ClusterProviderConfig
               namespace:
-                description: Namespace for the workerd workload. Defaults to "workerd".
+                description: Namespace for the workerd workload. Defaults to the XR name so each stack owns its namespace.
                 type: string
               replicaCount:
                 description: Number of workerd cluster members. Defaults to 1 without a bucket and 3 when clustering is enabled.
@@ -196,9 +196,9 @@ spec:
                     description: Globally unique S3 bucket name. Defaults to hops-workerd-<name>.
                     type: string
                   forceDestroy:
-                    description: Allow Crossplane to delete a non-empty bucket. Defaults to true.
+                    description: Allow Crossplane to delete a non-empty bucket. Defaults to false so Durable Object state survives XR deletion.
                     type: boolean
-                    default: true
+                    default: false
                   rolePrefix:
                     type: string
                   permissionsBoundaryArn:

@@ -28,7 +28,7 @@
 {{- end }}
 {{- /* Sticky: keep rendering once the Deployment exists so a Ready flap
      cannot delete a live cluster. */}}
-{{- if $state.observed.deployment.ready }}
+{{- if $state.observed.deployment.exists }}
   {{- $render = true }}
 {{- end }}
 
@@ -68,6 +68,10 @@ spec:
         template:
           metadata:
             labels: {{ $state.podLabels | toJson }}
+            {{- if $state.bundle.compose }}
+            annotations:
+              checksum/bundle: {{ sha256sum ($state.bundle.files | toJson) | quote }}
+            {{- end }}
           spec:
             serviceAccountName: {{ $state.serviceAccount.name }}
             automountServiceAccountToken: false

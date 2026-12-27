@@ -22,7 +22,7 @@ spec:
   clusterName: my-cluster
 ```
 
-This creates namespace `workerd`, a placeholder Worker, and a ClusterIP Service on port 8787. Mount your project with `spec.bundle.files` or `spec.bundle.configMap`, or set `spec.image` to an image built `FROM docker.io/cloudflare/workerd` with the project copied to `/app`.
+This creates a namespace named after the XR (`workerd` in the example above), a placeholder Worker, and a ClusterIP Service on port 8787. Mount your project with `spec.bundle.files` or `spec.bundle.configMap`, or set `spec.image` to an image built `FROM docker.io/cloudflare/workerd` with the project copied to `/app`.
 
 ### Stage 2: S3-backed clustering
 
@@ -63,6 +63,14 @@ Create the cluster key yourself (`openssl rand -hex 32`). Anyone who can write t
 
 ### Stage 4: Local RustFS
 
+Create the RustFS credentials Secret in the Crossplane control plane, in the XR namespace (`default` for this example), before applying the stack:
+
+```bash
+kubectl -n default create secret generic workerd-rustfs-credentials \
+  --from-literal=RUSTFS_ACCESS_KEY=rustfsadmin \
+  --from-literal=RUSTFS_SECRET_KEY=rustfsadmin
+```
+
 ```yaml
 spec:
   clusterName: my-cluster
@@ -77,7 +85,7 @@ spec:
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `clusterName` | string | _required_ | Target cluster name; default for ProviderConfig names |
-| `namespace` | string | `workerd` | Workload namespace |
+| `namespace` | string | XR name | Workload namespace |
 | `replicaCount` | integer | `1` / `3` | Cluster members (`3` when a bucket is set) |
 | `image` | object | `docker.io/cloudflare/workerd:1.20261223.1` | Runtime or app image |
 | `bundle.files` / `bundle.configMap` | | placeholder Worker | Project mounted at `/app` |
@@ -85,6 +93,7 @@ spec:
 | `cluster.key.existingSecret` | string | generated | Secret holding the cluster key |
 | `aws.enabled` | boolean | `false` | Create S3 bucket and Pod Identity |
 | `aws.bucketName` | string | `hops-workerd-<name>` | Bucket name |
+| `aws.forceDestroy` | boolean | `false` | Delete a non-empty managed bucket with the XR |
 | `rustfs.enabled` | boolean | `false` | In-cluster S3 for local/dev |
 | `service.port` | integer | `8787` | HTTP Service port |
 | `ingress` / `httpRoute` | object | disabled | Optional edge exposure |

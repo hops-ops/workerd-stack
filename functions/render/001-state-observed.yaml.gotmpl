@@ -42,8 +42,21 @@
 {{- $deployReplicas := int ($deployStatus.readyReplicas | default 0) }}
 {{- $deployAvailable := int ($deployStatus.availableReplicas | default 0) }}
 {{- $deployReady := get $readyOf "workerd-deployment" | default false }}
+{{- $deployExists := ne (get $uidOf "workerd-deployment" | default "") "" }}
+{{- if not $deployExists }}
+  {{- $deployExists = hasKey $observed "workerd-deployment" }}
+{{- end }}
 {{- if and (ge $deployReplicas (int $state.replicaCount)) (ge $deployAvailable (int $state.replicaCount)) }}
   {{- $deployReady = true }}
+{{- end }}
+
+{{- $rustfsEntry := get $observed "rustfs-statefulset" | default dict }}
+{{- $rustfsManifest := ((($rustfsEntry.resource | default dict).status | default dict).atProvider | default dict).manifest | default dict }}
+{{- $rustfsStatus := $rustfsManifest.status | default dict }}
+{{- $rustfsReadyReplicas := int ($rustfsStatus.readyReplicas | default 0) }}
+{{- $rustfsReady := get $readyOf "rustfs-statefulset" | default false }}
+{{- if ge $rustfsReadyReplicas 1 }}
+  {{- $rustfsReady = true }}
 {{- end }}
 
 {{- $state = set $state "observed" (merge $state.observed (dict
@@ -56,6 +69,7 @@
   "bundle" (dict "ready" (get $readyOf "bundle-configmap" | default false))
   "deployment" (dict
     "ready" $deployReady
+    "exists" $deployExists
     "replicas" $deployReplicas
   )
   "httpService" (dict "ready" (get $readyOf "http-service" | default false))
@@ -83,7 +97,7 @@
     "ready" (get $readyOf "rustfs-creds-secret" | default false)
     "id" (get $uidOf "rustfs-creds-secret" | default "")
   )
-  "rustfs" (dict "ready" (get $readyOf "rustfs-statefulset" | default false))
+  "rustfs" (dict "ready" $rustfsReady)
   "rustfsService" (dict "ready" (get $readyOf "rustfs-service" | default false))
   "rustfsBuckets" (dict
     "ready" (get $readyOf "rustfs-buckets-job" | default false)

@@ -218,7 +218,7 @@ spec:
                     cat >/tmp/secret.json <<EOF
                     {"apiVersion":"v1","kind":"Secret","metadata":{"name":"$NAME","namespace":"$NS"},"type":"Opaque","data":{"{{ $keyFileKey }}":"$B64"}}
                     EOF
-                    curl -sS --fail --cacert "$CACERT" \
+                    curl -sS --fail --output /dev/null --cacert "$CACERT" \
                       -H "Authorization: Bearer $TOKEN" \
                       -H "Content-Type: application/json" \
                       -X POST --data-binary @/tmp/secret.json \

@@ -77,7 +77,8 @@ metadata:
 spec:
   managementPolicies: {{ $state.managementPolicies | toJson }}
   readiness:
-    policy: DeriveFromObject
+    policy: DeriveFromCelQuery
+    celQuery: "has(object.status.readyReplicas) && object.status.readyReplicas == object.spec.replicas"
   forProvider:
     manifest:
       apiVersion: apps/v1

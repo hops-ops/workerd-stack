@@ -58,10 +58,9 @@ spec:
                       sleep 2
                     done
                     cat /tmp/root
-                    if curl -fsS "$URL/counter/e2e" >/tmp/counter; then
-                      cat /tmp/counter
-                      grep -q '"count"' /tmp/counter
-                    fi
+                    curl -fsS "$URL/counter/e2e" >/tmp/counter
+                    cat /tmp/counter
+                    grep -q '"count"' /tmp/counter
                 securityContext:
                   allowPrivilegeEscalation: false
                   capabilities:

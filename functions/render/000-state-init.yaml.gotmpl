@@ -8,8 +8,11 @@
 
 {{- $name := $metadata.name | default "workerd" }}
 {{- $clusterName := $spec.clusterName | default $name }}
-{{- $namespace := $spec.namespace | default "workerd" }}
-{{- $managementPolicies := $spec.managementPolicies | default (list "*") }}
+{{- $namespace := $spec.namespace | default $name }}
+{{- $managementPolicies := list "*" }}
+{{- if hasKey $spec "managementPolicies" }}
+  {{- $managementPolicies = $spec.managementPolicies }}
+{{- end }}
 {{- $xrNamespace := $metadata.namespace | default "default" }}
 
 {{- $kindKey := printf "hops.ops.com.ai/%s" (lower $xr.kind) }}
@@ -51,7 +54,7 @@
 {{- if hasKey $rustfs "enabled" }}{{- $rustfsEnabled = $rustfs.enabled }}{{- end }}
 {{- if $rustfsEnabled }}{{- $awsEnabled = false }}{{- end }}
 
-{{- $awsForceDestroy := true }}
+{{- $awsForceDestroy := false }}
 {{- if hasKey $aws "forceDestroy" }}{{- $awsForceDestroy = $aws.forceDestroy }}{{- end }}
 {{- $awsRegion := $aws.region | default ($spec.region | default "us-east-2") }}
 {{- $awsBucketName := $aws.bucketName | default (printf "hops-workerd-%s" $name | lower) }}
@@ -122,7 +125,7 @@
 {{- $bundleFiles := $bundle.files | default list }}
 {{- $bundleConfigMap := $bundle.configMap | default "" }}
 {{- $customImage := ne $imageRepo "docker.io/cloudflare/workerd" }}
-{{- $composeBundle := and (eq $bundleConfigMap "") (not $customImage) }}
+{{- $composeBundle := and (eq $bundleConfigMap "") (or (not $customImage) (gt (len $bundleFiles) 0)) }}
 {{- $bundleConfigMapName := $bundleConfigMap }}
 {{- if $composeBundle }}
   {{- $bundleConfigMapName = printf "%s-bundle" $name }}

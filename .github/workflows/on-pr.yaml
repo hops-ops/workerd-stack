@@ -78,6 +78,7 @@ jobs:
     needs:
       - validate
       - test
+    if: github.event.pull_request.head.repo.full_name == github.repository
     uses: hops-ops/workflows-crossplane/.github/workflows/publish.yaml@v3.2.0
     secrets: inherit
     with:

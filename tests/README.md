@@ -21,9 +21,15 @@ Full integration test that deploys real AWS infrastructure:
 
 1. Create `tests/e2etest-workerd/secrets/aws-creds` with AWS credentials
 2. Ensure the persistent hops-test network exists (from aws-network e2e test)
-3. Provide `ADMIN_ROLE_ARN`, `PRIVATE_SUBNET_ID_A`, and `PRIVATE_SUBNET_ID_B`.
-   CI uses repository/organization Actions variables when set, otherwise the
-   hops-test defaults in `.github/workflows/on-pr.yaml`.
+3. Create these files under `tests/e2etest-workerd/env/` (one value per file).
+   `make e2e` reads them directly and does not create them:
+   - `AWS_REGION`
+   - `AWS_ACCOUNT_ID`
+   - `ADMIN_ROLE_ARN`
+   - `PRIVATE_SUBNET_ID_A`
+   - `PRIVATE_SUBNET_ID_B`
+   CI writes the same files from repository/organization Actions variables when
+   set, otherwise the hops-test defaults in `.github/workflows/on-pr.yaml`.
 
 ```bash
 make e2e

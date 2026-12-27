@@ -26,7 +26,7 @@ _items = [
                     spec.forProvider.manifest = {
                         apiVersion = "v1"
                         kind = "Namespace"
-                        metadata.name = "workerd"
+                        metadata.name = "test-workerd"
                     }
                 }
                 {
@@ -120,7 +120,7 @@ _items = [
                         region = "us-east-2"
                         serviceAccount = {
                             name = "aws-workerd"
-                            namespace = "workerd"
+                            namespace = "aws-workerd"
                         }
                     }
                 }
@@ -335,7 +335,26 @@ _items = [
                     rustfs.enabled = True
                 }
             }
+            observedResources = [
+                {
+                    apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
+                    kind = "Object"
+                    metadata = {
+                        name = "local-workerd-rustfs-creds"
+                        namespace = "default"
+                        uid = "rustfs-creds"
+                        annotations = {"crossplane.io/composition-resource-name" = "rustfs-creds-secret"}
+                    }
+                    status.conditions = [{type = "Ready", status = "True"}]
+                }
+            ]
             assertResources = [
+                {
+                    apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
+                    kind = "Object"
+                    metadata.name = "local-workerd-rustfs"
+                    spec.readiness.policy = "DeriveFromCelQuery"
+                }
                 {
                     apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
                     kind = "Object"
