@@ -22,6 +22,9 @@ _private_subnet_ids = [
     file.read("env/PRIVATE_SUBNET_ID_A").strip()
     file.read("env/PRIVATE_SUBNET_ID_B").strip()
 ]
+assert _admin_role_arn != "", "ADMIN_ROLE_ARN env file is empty"
+assert _private_subnet_ids[0] != "" and _private_subnet_ids[1] != "", "PRIVATE_SUBNET_ID_A/B env files are empty"
+assert _private_subnet_ids[0] != _private_subnet_ids[1], "PRIVATE_SUBNET_ID_A and PRIVATE_SUBNET_ID_B must be distinct"
 _bucket = "hops-workerd-e2e-" + _now
 
 _wrangler = """{

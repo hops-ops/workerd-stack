@@ -21,6 +21,9 @@ Full integration test that deploys real AWS infrastructure:
 
 1. Create `tests/e2etest-workerd/secrets/aws-creds` with AWS credentials
 2. Ensure the persistent hops-test network exists (from aws-network e2e test)
+3. Provide `ADMIN_ROLE_ARN`, `PRIVATE_SUBNET_ID_A`, and `PRIVATE_SUBNET_ID_B`.
+   CI uses repository/organization Actions variables when set, otherwise the
+   hops-test defaults in `.github/workflows/on-pr.yaml`.
 
 ```bash
 make e2e
