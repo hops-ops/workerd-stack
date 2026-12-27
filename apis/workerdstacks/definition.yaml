@@ -1,0 +1,391 @@
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: workerdstacks.hops.ops.com.ai
+spec:
+  group: hops.ops.com.ai
+  names:
+    kind: WorkerdStack
+    plural: workerdstacks
+  scope: Namespaced
+  defaultCompositeDeletePolicy: Foreground
+  versions:
+  - name: v1alpha1
+    referenceable: true
+    served: true
+    schema:
+      openAPIV3Schema:
+        description: |
+          WorkerdStack deploys a self-hosted Cloudflare workerd cluster onto a
+          target Kubernetes cluster. Each replica is a cluster member that
+          coordinates Durable Objects through an S3-compatible bucket.
+          Successor to CelldStack.
+        type: object
+        properties:
+          spec:
+            description: WorkerdStackSpec defines the desired state.
+            type: object
+            properties:
+              clusterName:
+                description: Name of the target cluster. Used as default for ProviderConfig names.
+                type: string
+              managementPolicies:
+                description: Management policies for all composed resources. Defaults to ["*"].
+                type: array
+                items:
+                  type: string
+                default:
+                - "*"
+              labels:
+                description: Custom labels applied to all managed resources.
+                type: object
+                additionalProperties:
+                  type: string
+                x-kubernetes-preserve-unknown-fields: true
+              tags:
+                description: Custom tags applied to all AWS resources. Merged with default tags.
+                type: object
+                additionalProperties:
+                  type: string
+                x-kubernetes-preserve-unknown-fields: true
+              providerConfigRefs:
+                description: ProviderConfig references for composed Helm, Kubernetes, and AWS resources. Each defaults to clusterName (AWS defaults to default).
+                type: object
+                properties:
+                  helm:
+                    type: object
+                    properties:
+                      name:
+                        type: string
+                      kind:
+                        type: string
+                        enum:
+                        - ProviderConfig
+                        - ClusterProviderConfig
+                  kubernetes:
+                    type: object
+                    properties:
+                      name:
+                        type: string
+                      kind:
+                        type: string
+                        enum:
+                        - ProviderConfig
+                        - ClusterProviderConfig
+                  aws:
+                    type: object
+                    properties:
+                      name:
+                        type: string
+                      kind:
+                        type: string
+                        enum:
+                        - ProviderConfig
+                        - ClusterProviderConfig
+              namespace:
+                description: Namespace for the workerd workload. Defaults to "workerd".
+                type: string
+              replicaCount:
+                description: Number of workerd cluster members. Defaults to 1 without a bucket and 3 when clustering is enabled.
+                type: integer
+                minimum: 1
+              image:
+                description: workerd (or app) image. Defaults to docker.io/cloudflare/workerd.
+                type: object
+                properties:
+                  repository:
+                    type: string
+                    default: docker.io/cloudflare/workerd
+                  tag:
+                    type: string
+                    # renovate: datasource=docker depName=cloudflare/workerd
+                    default: 1.20261223.1
+                  pullPolicy:
+                    type: string
+                    enum:
+                    - Always
+                    - IfNotPresent
+                    - Never
+                    default: IfNotPresent
+              bundle:
+                description: Worker project served from /app. Use a custom image that already contains /app, mount an existing ConfigMap, or inline files.
+                type: object
+                properties:
+                  configMap:
+                    description: Existing ConfigMap in the workload namespace mounted at /app.
+                    type: string
+                  files:
+                    description: Inline Worker files written into a composed ConfigMap and mounted at /app. Paths may include subdirectories.
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        path:
+                          type: string
+                        content:
+                          type: string
+                      required:
+                      - path
+                      - content
+              env:
+                description: Extra environment variables for the workerd container. Secret-backed values use valueFrom.
+                type: array
+                items:
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+              resources:
+                description: workerd container resources. Defaults match Cloudflare's Kubernetes sample.
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+              cluster:
+                description: Experimental workerd clustering. Enabled automatically when a bucket is configured.
+                type: object
+                properties:
+                  enabled:
+                    description: Join a cluster with --cluster-addr. Defaults to true when a bucket is set.
+                    type: boolean
+                  bucket:
+                    description: Cluster bucket URL (s3://bucket/prefix, gs://, or az://). Overridden by aws.enabled and rustfs.enabled.
+                    type: string
+                  prefix:
+                    description: Key prefix inside the bucket so clusters can share a bucket. Defaults to the XR name.
+                    type: string
+                  key:
+                    description: Cluster key (at least 32 bytes). Prefer existingSecret. When omitted, the stack generates a Secret once.
+                    type: object
+                    properties:
+                      existingSecret:
+                        description: Secret holding the cluster key. Defaults to "<name>-cluster-key" in the XR namespace when generate is false.
+                        type: string
+                      existingSecretNamespace:
+                        description: Namespace of existingSecret. Defaults to the XR namespace.
+                        type: string
+                      existingSecretKey:
+                        description: Key in the Secret. Defaults to "key".
+                        type: string
+                      generate:
+                        description: Generate a cluster key Secret when no existingSecret is set. Defaults to true.
+                        type: boolean
+                        default: true
+                      externalSecret:
+                        description: Optional ExternalSecret that materializes the cluster key from a SecretStore.
+                        type: object
+                        properties:
+                          secretStore:
+                            type: string
+                          secretStoreKind:
+                            type: string
+                            enum:
+                            - SecretStore
+                            - ClusterSecretStore
+                          remoteKey:
+                            type: string
+                          remoteProperty:
+                            type: string
+              aws:
+                description: Provision an S3 bucket and grant the workerd ServiceAccount access. On EKS, Pod Identity is the default.
+                type: object
+                properties:
+                  enabled:
+                    type: boolean
+                    default: false
+                  region:
+                    description: AWS region for the bucket and Pod Identity. Defaults to us-east-2.
+                    type: string
+                  bucketName:
+                    description: Globally unique S3 bucket name. Defaults to hops-workerd-<name>.
+                    type: string
+                  forceDestroy:
+                    description: Allow Crossplane to delete a non-empty bucket. Defaults to true.
+                    type: boolean
+                    default: true
+                  rolePrefix:
+                    type: string
+                  permissionsBoundaryArn:
+                    type: string
+                  podIdentity:
+                    type: object
+                    properties:
+                      enabled:
+                        description: Compose aws.hops.ops.com.ai/PodIdentity. Defaults to true when aws.enabled is true.
+                        type: boolean
+                        default: true
+                  credentialsSecretRef:
+                    description: Hops `local aws` INI Secret copied into the workload namespace when Pod Identity is off.
+                    type: object
+                    properties:
+                      name:
+                        type: string
+                      namespace:
+                        type: string
+                      key:
+                        type: string
+              rustfs:
+                description: Deploy in-cluster RustFS (S3-compatible) and point workerd at it. Local/dev only. Takes precedence over aws.
+                type: object
+                properties:
+                  enabled:
+                    type: boolean
+                    default: false
+                  bucket:
+                    description: Cluster bucket name. Defaults to "cluster".
+                    type: string
+                  credentialsSecretRef:
+                    description: Secret with RUSTFS_ACCESS_KEY and RUSTFS_SECRET_KEY. Defaults to <name>-rustfs-credentials in the XR namespace.
+                    type: object
+                    properties:
+                      name:
+                        type: string
+                      namespace:
+                        type: string
+                  persistence:
+                    type: object
+                    properties:
+                      size:
+                        type: string
+                        default: 2Gi
+                      storageClassName:
+                        type: string
+              credentials:
+                description: Optional static bucket credentials projected as AWS_* env vars. Unused when aws.podIdentity is enabled.
+                type: object
+                properties:
+                  existingSecret:
+                    description: Secret in the workload namespace with AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY.
+                    type: string
+              endpoint:
+                description: S3-compatible endpoint (R2, RustFS). Leave empty for AWS S3.
+                type: string
+              region:
+                description: Object-storage region. Defaults to us-east-2. RustFS uses us-east-1.
+                type: string
+              service:
+                description: HTTP Service in front of workerd (container port 8787).
+                type: object
+                properties:
+                  type:
+                    type: string
+                    enum:
+                    - ClusterIP
+                    - NodePort
+                    - LoadBalancer
+                    default: ClusterIP
+                  port:
+                    type: integer
+                    default: 8787
+              ingress:
+                description: Optional Ingress to the HTTP Service.
+                type: object
+                properties:
+                  enabled:
+                    type: boolean
+                    default: false
+                  className:
+                    type: string
+                  host:
+                    type: string
+                  path:
+                    type: string
+                    default: /
+                  annotations:
+                    type: object
+                    additionalProperties:
+                      type: string
+                    x-kubernetes-preserve-unknown-fields: true
+              httpRoute:
+                description: Optional Gateway API HTTPRoute to the HTTP Service.
+                type: object
+                properties:
+                  enabled:
+                    type: boolean
+                    default: false
+                  parentRefs:
+                    type: array
+                    items:
+                      type: object
+                      x-kubernetes-preserve-unknown-fields: true
+                  hostnames:
+                    type: array
+                    items:
+                      type: string
+              networkPolicy:
+                description: Restrict cluster port 7000 to workerd pods. Defaults to enabled.
+                type: object
+                properties:
+                  enabled:
+                    type: boolean
+                    default: true
+              multithreaded:
+                description: Pass --multithreaded. Needs at least 2 CPUs and 512Mi memory limit to take effect.
+                type: boolean
+                default: false
+            required:
+            - clusterName
+          status:
+            description: WorkerdStackStatus defines the observed state.
+            type: object
+            properties:
+              ready:
+                type: boolean
+              namespace:
+                type: string
+              service:
+                type: object
+                properties:
+                  name:
+                    type: string
+                  namespace:
+                    type: string
+                  port:
+                    type: integer
+                  url:
+                    type: string
+              cluster:
+                type: object
+                properties:
+                  enabled:
+                    type: boolean
+                  bucket:
+                    type: string
+                  headlessService:
+                    type: string
+                  keySecret:
+                    type: string
+              bucket:
+                type: object
+                properties:
+                  name:
+                    type: string
+                  id:
+                    type: string
+                  ready:
+                    type: boolean
+              podIdentity:
+                type: object
+                properties:
+                  roleArn:
+                    type: string
+                  associationId:
+                    type: string
+                  ready:
+                    type: boolean
+              rustfs:
+                type: object
+                properties:
+                  endpoint:
+                    type: string
+                  credentialsSecret:
+                    type: string
+                  ready:
+                    type: boolean
+              deployment:
+                type: object
+                properties:
+                  name:
+                    type: string
+                  ready:
+                    type: boolean
+                  replicas:
+                    type: integer
+        required:
+        - spec

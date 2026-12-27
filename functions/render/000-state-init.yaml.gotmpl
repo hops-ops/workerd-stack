@@ -1,0 +1,268 @@
+# code: language=yaml
+#
+# Initialize $state with spec defaults.
+
+{{- $xr := getCompositeResource . }}
+{{- $spec := $xr.spec | default dict }}
+{{- $metadata := $xr.metadata | default dict }}
+
+{{- $name := $metadata.name | default "workerd" }}
+{{- $clusterName := $spec.clusterName | default $name }}
+{{- $namespace := $spec.namespace | default "workerd" }}
+{{- $managementPolicies := $spec.managementPolicies | default (list "*") }}
+{{- $xrNamespace := $metadata.namespace | default "default" }}
+
+{{- $kindKey := printf "hops.ops.com.ai/%s" (lower $xr.kind) }}
+{{- $defaultLabels := dict
+  "hops.ops.com.ai/managed" "true"
+  $kindKey $name
+}}
+{{- $labels := mergeOverwrite (dict) $defaultLabels ($spec.labels | default dict) }}
+{{- $tags := mergeOverwrite (dict) $defaultLabels ($spec.tags | default dict) }}
+{{- $podLabels := mergeOverwrite (dict) $labels (dict "app" $name "hops.ops.com.ai/workerd" $name) }}
+
+{{- $providerConfigRefs := $spec.providerConfigRefs | default dict }}
+{{- $k8sRef := $providerConfigRefs.kubernetes | default dict }}
+{{- $kubernetesProviderConfigRef := dict
+  "name" ($k8sRef.name | default $clusterName)
+  "kind" ($k8sRef.kind | default "ProviderConfig")
+}}
+{{- $helmRef := $providerConfigRefs.helm | default dict }}
+{{- $helmProviderConfigRef := dict
+  "name" ($helmRef.name | default $clusterName)
+  "kind" ($helmRef.kind | default "ProviderConfig")
+}}
+{{- $awsRef := $providerConfigRefs.aws | default dict }}
+{{- $awsProviderConfigRef := dict
+  "name" ($awsRef.name | default "default")
+  "kind" ($awsRef.kind | default "ProviderConfig")
+}}
+
+{{- $image := $spec.image | default dict }}
+# renovate: datasource=docker depName=cloudflare/workerd
+{{- $imageTag := $image.tag | default "1.20261223.1" }}
+{{- $imageRepo := $image.repository | default "docker.io/cloudflare/workerd" }}
+
+{{- $aws := $spec.aws | default dict }}
+{{- $awsEnabled := false }}
+{{- if hasKey $aws "enabled" }}{{- $awsEnabled = $aws.enabled }}{{- end }}
+{{- $rustfs := $spec.rustfs | default dict }}
+{{- $rustfsEnabled := false }}
+{{- if hasKey $rustfs "enabled" }}{{- $rustfsEnabled = $rustfs.enabled }}{{- end }}
+{{- if $rustfsEnabled }}{{- $awsEnabled = false }}{{- end }}
+
+{{- $awsForceDestroy := true }}
+{{- if hasKey $aws "forceDestroy" }}{{- $awsForceDestroy = $aws.forceDestroy }}{{- end }}
+{{- $awsRegion := $aws.region | default ($spec.region | default "us-east-2") }}
+{{- $awsBucketName := $aws.bucketName | default (printf "hops-workerd-%s" $name | lower) }}
+{{- $podIdentitySpec := $aws.podIdentity | default dict }}
+{{- $podIdentityEnabled := true }}
+{{- if hasKey $podIdentitySpec "enabled" }}{{- $podIdentityEnabled = $podIdentitySpec.enabled }}{{- end }}
+{{- if not $awsEnabled }}{{- $podIdentityEnabled = false }}{{- end }}
+{{- $awsCredsRef := $aws.credentialsSecretRef | default dict }}
+{{- $awsCredsName := $awsCredsRef.name | default "" }}
+{{- $awsCredsNamespace := $awsCredsRef.namespace | default $xrNamespace }}
+{{- $awsCredsKey := $awsCredsRef.key | default "credentials" }}
+{{- if and $awsEnabled (not $podIdentityEnabled) (eq $awsCredsName "") }}
+  {{- $awsCredsName = "aws-creds" }}
+{{- end }}
+{{- $awsCredsLocalName := "" }}
+{{- if and $awsEnabled (ne $awsCredsName "") }}
+  {{- $awsCredsLocalName = printf "%s-aws" $name }}
+{{- end }}
+
+{{- $rustfsName := printf "%s-rustfs" $name }}
+{{- $rustfsBucket := $rustfs.bucket | default "cluster" }}
+{{- $rustfsCredsRef := $rustfs.credentialsSecretRef | default dict }}
+{{- $rustfsPersistence := $rustfs.persistence | default dict }}
+{{- $rustfsEndpoint := printf "http://%s.%s.svc.cluster.local:9000" $rustfsName $namespace }}
+
+{{- $cluster := $spec.cluster | default dict }}
+{{- $clusterKey := $cluster.key | default dict }}
+{{- $clusterKeyGenerate := true }}
+{{- if hasKey $clusterKey "generate" }}{{- $clusterKeyGenerate = $clusterKey.generate }}{{- end }}
+{{- $clusterKeyExisting := $clusterKey.existingSecret | default "" }}
+{{- $clusterKeyExternal := $clusterKey.externalSecret | default dict }}
+{{- $clusterKeyExternalEnabled := ne ($clusterKeyExternal.remoteKey | default "") "" }}
+{{- if or (ne $clusterKeyExisting "") $clusterKeyExternalEnabled }}
+  {{- $clusterKeyGenerate = false }}
+{{- end }}
+{{- $clusterKeySecret := printf "%s-cluster-key" $name }}
+{{- $clusterKeySourceSecret := $clusterKeyExisting }}
+{{- if and (eq $clusterKeySourceSecret "") (not $clusterKeyGenerate) (not $clusterKeyExternalEnabled) }}
+  {{- $clusterKeySourceSecret = $clusterKeySecret }}
+{{- end }}
+{{- $clusterPrefix := $cluster.prefix | default $name }}
+
+{{- $endpoint := $spec.endpoint | default "" }}
+{{- $region := $spec.region | default $awsRegion }}
+{{- $credentials := $spec.credentials | default dict }}
+{{- $existingSecret := $credentials.existingSecret | default "" }}
+{{- $bucket := $cluster.bucket | default "" }}
+{{- if $rustfsEnabled }}
+  {{- $endpoint = $rustfsEndpoint }}
+  {{- $existingSecret = $rustfsName }}
+  {{- $region = "us-east-1" }}
+  {{- $bucket = printf "s3://%s/%s" $rustfsBucket $clusterPrefix }}
+{{- else if $awsEnabled }}
+  {{- $region = $awsRegion }}
+  {{- $bucket = printf "s3://%s/%s" $awsBucketName $clusterPrefix }}
+{{- else if and (ne $bucket "") (not (contains "/" (trimPrefix "s3://" (trimPrefix "gs://" (trimPrefix "az://" $bucket))))) }}
+  {{- $bucket = printf "%s/%s" $bucket $clusterPrefix }}
+{{- end }}
+
+{{- $clusterEnabled := ne $bucket "" }}
+{{- if hasKey $cluster "enabled" }}{{- $clusterEnabled = $cluster.enabled }}{{- end }}
+{{- $replicaCount := $spec.replicaCount | default 0 }}
+{{- if eq (int $replicaCount) 0 }}
+  {{- $replicaCount = ternary 3 1 $clusterEnabled }}
+{{- end }}
+
+{{- $bundle := $spec.bundle | default dict }}
+{{- $bundleFiles := $bundle.files | default list }}
+{{- $bundleConfigMap := $bundle.configMap | default "" }}
+{{- $customImage := ne $imageRepo "docker.io/cloudflare/workerd" }}
+{{- $composeBundle := and (eq $bundleConfigMap "") (not $customImage) }}
+{{- $bundleConfigMapName := $bundleConfigMap }}
+{{- if $composeBundle }}
+  {{- $bundleConfigMapName = printf "%s-bundle" $name }}
+{{- end }}
+{{- if and $composeBundle (not $bundleFiles) }}
+  {{- $bundleFiles = list
+    (dict "path" "wrangler.json" "content" "{\n  \"name\": \"workerd-placeholder\",\n  \"main\": \"index.js\",\n  \"compatibility_date\": \"2026-01-01\",\n  \"no_bundle\": true\n}\n")
+    (dict "path" "index.js" "content" "export default {\n  async fetch() {\n    return new Response(\"workerd ok\\n\");\n  },\n};\n")
+  }}
+{{- end }}
+
+{{- $service := $spec.service | default dict }}
+{{- $ingress := $spec.ingress | default dict }}
+{{- $ingressEnabled := false }}
+{{- if hasKey $ingress "enabled" }}{{- $ingressEnabled = $ingress.enabled }}{{- end }}
+{{- $httpRoute := $spec.httpRoute | default dict }}
+{{- $httpRouteEnabled := false }}
+{{- if hasKey $httpRoute "enabled" }}{{- $httpRouteEnabled = $httpRoute.enabled }}{{- end }}
+{{- $networkPolicy := $spec.networkPolicy | default dict }}
+{{- $networkPolicyEnabled := true }}
+{{- if hasKey $networkPolicy "enabled" }}{{- $networkPolicyEnabled = $networkPolicy.enabled }}{{- end }}
+
+{{- $resources := $spec.resources | default dict }}
+{{- if not $resources }}
+  {{- $resources = dict
+    "requests" (dict "cpu" "250m" "memory" "256Mi")
+    "limits" (dict "memory" "512Mi")
+  }}
+{{- end }}
+
+{{- $e2eSmoke := eq (get $labels "hops.ops.com.ai/e2etest" | default "") "true" }}
+
+{{- $state := dict
+  "name" $name
+  "clusterName" $clusterName
+  "namespace" $namespace
+  "xrNamespace" $xrNamespace
+  "managementPolicies" $managementPolicies
+  "labels" $labels
+  "podLabels" $podLabels
+  "tags" $tags
+  "helmProviderConfigRef" $helmProviderConfigRef
+  "kubernetesProviderConfigRef" $kubernetesProviderConfigRef
+  "awsProviderConfigRef" $awsProviderConfigRef
+  "replicaCount" $replicaCount
+  "image" (dict
+    "repository" $imageRepo
+    "tag" $imageTag
+    "pullPolicy" ($image.pullPolicy | default "IfNotPresent")
+  )
+  "bundle" (dict
+    "compose" $composeBundle
+    "configMap" $bundleConfigMapName
+    "files" $bundleFiles
+    "customImage" $customImage
+  )
+  "env" ($spec.env | default list)
+  "resources" $resources
+  "multithreaded" ($spec.multithreaded | default false)
+  "cluster" (dict
+    "enabled" $clusterEnabled
+    "bucket" $bucket
+    "prefix" $clusterPrefix
+    "keySecret" $clusterKeySecret
+    "keyFileKey" ($clusterKey.existingSecretKey | default "key")
+    "generate" $clusterKeyGenerate
+    "existingSecret" $clusterKeySourceSecret
+    "existingSecretNamespace" ($clusterKey.existingSecretNamespace | default $xrNamespace)
+    "externalSecret" (dict
+      "enabled" $clusterKeyExternalEnabled
+      "secretStore" ($clusterKeyExternal.secretStore | default "default")
+      "secretStoreKind" ($clusterKeyExternal.secretStoreKind | default "ClusterSecretStore")
+      "remoteKey" ($clusterKeyExternal.remoteKey | default "")
+      "remoteProperty" ($clusterKeyExternal.remoteProperty | default "key")
+    )
+  )
+  "endpoint" $endpoint
+  "region" $region
+  "credentialsSecret" $existingSecret
+  "awsCredsLocalName" $awsCredsLocalName
+  "serviceAccount" (dict
+    "name" $name
+    "namespace" $namespace
+  )
+  "service" (dict
+    "name" $name
+    "type" ($service.type | default "ClusterIP")
+    "port" ($service.port | default 8787)
+  )
+  "headlessService" (printf "%s-cluster" $name)
+  "ingress" (dict
+    "enabled" $ingressEnabled
+    "className" ($ingress.className | default "")
+    "host" ($ingress.host | default "")
+    "path" ($ingress.path | default "/")
+    "annotations" ($ingress.annotations | default dict)
+  )
+  "httpRoute" (dict
+    "enabled" $httpRouteEnabled
+    "parentRefs" ($httpRoute.parentRefs | default list)
+    "hostnames" ($httpRoute.hostnames | default list)
+  )
+  "networkPolicy" (dict
+    "enabled" $networkPolicyEnabled
+  )
+  "aws" (dict
+    "enabled" $awsEnabled
+    "region" $awsRegion
+    "bucketName" $awsBucketName
+    "forceDestroy" $awsForceDestroy
+    "rolePrefix" ($aws.rolePrefix | default "")
+    "permissionsBoundaryArn" ($aws.permissionsBoundaryArn | default "")
+    "podIdentity" (dict
+      "enabled" $podIdentityEnabled
+    )
+    "credentialsSecretRef" (dict
+      "name" $awsCredsName
+      "namespace" $awsCredsNamespace
+      "key" $awsCredsKey
+      "localName" $awsCredsLocalName
+    )
+  )
+  "podIdentity" (dict
+    "name" (printf "%s-workerd" $name)
+  )
+  "rustfs" (dict
+    "enabled" $rustfsEnabled
+    "name" $rustfsName
+    "endpoint" $rustfsEndpoint
+    "bucket" $rustfsBucket
+    "credentialsSecretRef" (dict
+      "name" ($rustfsCredsRef.name | default (printf "%s-rustfs-credentials" $name))
+      "namespace" ($rustfsCredsRef.namespace | default $xrNamespace)
+    )
+    "persistence" (dict
+      "size" ($rustfsPersistence.size | default "2Gi")
+      "storageClassName" ($rustfsPersistence.storageClassName | default "")
+    )
+  )
+  "e2eSmoke" $e2eSmoke
+  "observed" (dict)
+  "status" (dict)
+}}

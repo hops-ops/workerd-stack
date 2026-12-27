@@ -1,0 +1,288 @@
+# code: language=yaml
+#
+# workerd Deployment matching Cloudflare samples/kubernetes and the EKS guide:
+# rolling update maxSurge 1 / maxUnavailable 0, minReadySeconds 10,
+# graceful DO handoff, readiness on cluster port /ready.
+
+{{- $render := $state.observed.namespace.ready }}
+{{- if and $state.cluster.enabled $state.cluster.generate }}
+  {{- $render = and $render $state.observed.clusterKeyJob.ready }}
+{{- end }}
+{{- if and $state.cluster.enabled (not $state.cluster.generate) }}
+  {{- $render = and $render $state.observed.clusterKey.ready }}
+{{- end }}
+{{- if $state.aws.enabled }}
+  {{- $render = and $render (ne $state.observed.bucket.id "") }}
+  {{- if $state.aws.podIdentity.enabled }}
+    {{- $render = and $render $state.observed.podIdentity.ready }}
+  {{- end }}
+  {{- if ne ($state.aws.credentialsSecretRef.localName | default "") "" }}
+    {{- $render = and $render (ne $state.observed.awsCreds.id "") }}
+  {{- end }}
+{{- end }}
+{{- if $state.rustfs.enabled }}
+  {{- $render = and $render $state.observed.rustfsBuckets.succeeded }}
+{{- end }}
+{{- if $state.bundle.compose }}
+  {{- $render = and $render $state.observed.bundle.ready }}
+{{- end }}
+{{- /* Sticky: keep rendering once the Deployment exists so a Ready flap
+     cannot delete a live cluster. */}}
+{{- if $state.observed.deployment.ready }}
+  {{- $render = true }}
+{{- end }}
+
+{{- if $render }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-deployment
+  annotations:
+    {{ setResourceNameAnnotation "workerd-deployment" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  readiness:
+    policy: DeriveFromObject
+  forProvider:
+    manifest:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: {{ $state.name }}
+        namespace: {{ $state.namespace }}
+        labels: {{ $state.labels | toJson }}
+      spec:
+        replicas: {{ $state.replicaCount }}
+        minReadySeconds: 10
+        selector:
+          matchLabels:
+            app: {{ $state.name }}
+        strategy:
+          type: RollingUpdate
+          rollingUpdate:
+            maxSurge: 1
+            maxUnavailable: 0
+        template:
+          metadata:
+            labels: {{ $state.podLabels | toJson }}
+          spec:
+            serviceAccountName: {{ $state.serviceAccount.name }}
+            automountServiceAccountToken: false
+            terminationGracePeriodSeconds: 40
+            securityContext:
+              runAsNonRoot: true
+              runAsUser: 65532
+              runAsGroup: 65532
+              fsGroup: 65532
+              seccompProfile:
+                type: RuntimeDefault
+            {{- if $state.aws.enabled }}
+            affinity:
+              podAntiAffinity:
+                preferredDuringSchedulingIgnoredDuringExecution:
+                  - weight: 100
+                    podAffinityTerm:
+                      topologyKey: kubernetes.io/hostname
+                      labelSelector:
+                        matchLabels:
+                          app: {{ $state.name }}
+            topologySpreadConstraints:
+              - maxSkew: 1
+                topologyKey: topology.kubernetes.io/zone
+                whenUnsatisfiable: ScheduleAnyway
+                labelSelector:
+                  matchLabels:
+                    app: {{ $state.name }}
+            {{- else }}
+            topologySpreadConstraints:
+              - maxSkew: 1
+                topologyKey: kubernetes.io/hostname
+                whenUnsatisfiable: ScheduleAnyway
+                labelSelector:
+                  matchLabels:
+                    app: {{ $state.name }}
+            {{- end }}
+            containers:
+              - name: workerd
+                image: {{ printf "%s:%s" $state.image.repository $state.image.tag }}
+                imagePullPolicy: {{ $state.image.pullPolicy }}
+                args:
+                  {{- if $state.cluster.enabled }}
+                  - --experimental
+                  - --cluster-addr=$(POD_IP):7000
+                  - --cluster-advertise=$(POD_IP):7000
+                  {{- end }}
+                  - --data-dir=/data
+                  {{- if $state.multithreaded }}
+                  - --multithreaded
+                  {{- end }}
+                ports:
+                  - name: http
+                    containerPort: 8787
+                  {{- if $state.cluster.enabled }}
+                  - name: cluster
+                    containerPort: 7000
+                  {{- end }}
+                securityContext:
+                  allowPrivilegeEscalation: false
+                  readOnlyRootFilesystem: true
+                  capabilities:
+                    drop: [ALL]
+                resources: {{ $state.resources | toJson }}
+                env:
+                  - name: POD_IP
+                    valueFrom:
+                      fieldRef:
+                        fieldPath: status.podIP
+                  {{- if $state.cluster.enabled }}
+                  - name: WORKERD_CLUSTER_KEY_FILE
+                    value: /etc/workerd-cluster/{{ $state.cluster.keyFileKey }}
+                  - name: WORKERD_CLUSTER_BUCKET
+                    value: {{ $state.cluster.bucket | quote }}
+                  - name: WORKERD_SHUTDOWN_DELAY_MS
+                    value: "20000"
+                  - name: WORKERD_CLUSTER_STOP_TIMEOUT_MS
+                    value: "8000"
+                  - name: AWS_REGION
+                    value: {{ $state.region | quote }}
+                  {{- if $state.endpoint }}
+                  - name: AWS_ENDPOINT_URL
+                    value: {{ $state.endpoint | quote }}
+                  {{- end }}
+                  {{- if $state.credentialsSecret }}
+                  - name: AWS_ACCESS_KEY_ID
+                    valueFrom:
+                      secretKeyRef:
+                        name: {{ $state.credentialsSecret }}
+                        key: AWS_ACCESS_KEY_ID
+                  - name: AWS_SECRET_ACCESS_KEY
+                    valueFrom:
+                      secretKeyRef:
+                        name: {{ $state.credentialsSecret }}
+                        key: AWS_SECRET_ACCESS_KEY
+                  {{- end }}
+                  {{- if $state.awsCredsLocalName }}
+                  - name: AWS_SHARED_CREDENTIALS_FILE
+                    value: /var/run/aws/credentials
+                  {{- end }}
+                  {{- end }}
+                  {{- range $state.env }}
+                  - {{ . | toJson }}
+                  {{- end }}
+                {{- if $state.cluster.enabled }}
+                readinessProbe:
+                  httpGet:
+                    path: /ready
+                    port: cluster
+                  periodSeconds: 2
+                startupProbe:
+                  httpGet:
+                    path: /ready
+                    port: cluster
+                  periodSeconds: 2
+                  failureThreshold: 30
+                {{- else }}
+                readinessProbe:
+                  tcpSocket:
+                    port: http
+                  periodSeconds: 2
+                {{- end }}
+                livenessProbe:
+                  tcpSocket:
+                    port: http
+                  periodSeconds: 10
+                volumeMounts:
+                  - name: data
+                    mountPath: /data
+                  {{- if $state.cluster.enabled }}
+                  - name: cluster-key
+                    mountPath: /etc/workerd-cluster
+                    readOnly: true
+                  {{- end }}
+                  {{- if $state.bundle.configMap }}
+                  - name: bundle
+                    mountPath: /app
+                    readOnly: true
+                  {{- end }}
+                  {{- if $state.awsCredsLocalName }}
+                  - name: aws-creds
+                    mountPath: /var/run/aws
+                    readOnly: true
+                  {{- end }}
+            volumes:
+              - name: data
+                emptyDir: {}
+              {{- if $state.cluster.enabled }}
+              - name: cluster-key
+                secret:
+                  secretName: {{ $state.cluster.keySecret }}
+              {{- end }}
+              {{- if $state.bundle.configMap }}
+              - name: bundle
+                configMap:
+                  name: {{ $state.bundle.configMap }}
+                  {{- if $state.bundle.compose }}
+                  items:
+                    {{- range $i, $file := $state.bundle.files }}
+                    - key: {{ printf "f%d" $i }}
+                      path: {{ $file.path | quote }}
+                    {{- end }}
+                  {{- end }}
+              {{- end }}
+              {{- if $state.awsCredsLocalName }}
+              - name: aws-creds
+                secret:
+                  secretName: {{ $state.awsCredsLocalName }}
+              {{- end }}
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+
+{{- if and $state.observed.namespace.ready $state.observed.deployment.ready }}
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-workerd-before-namespace
+  annotations:
+    {{ setResourceNameAnnotation "usage-workerd-namespace" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  replayDeletion: true
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-namespace
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-deployment
+{{- end }}
+
+{{- if and $state.aws.enabled $state.observed.bucket.ready $state.observed.deployment.ready }}
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-workerd-before-s3-bucket
+  annotations:
+    {{ setResourceNameAnnotation "usage-workerd-s3-bucket" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  replayDeletion: true
+  of:
+    apiVersion: s3.aws.m.upbound.io/v1beta1
+    kind: Bucket
+    resourceRef:
+      name: {{ $state.name }}-s3
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-deployment
+{{- end }}
+{{- end }}

@@ -1,0 +1,256 @@
+# code: language=yaml
+#
+# WORKERD_CLUSTER_KEY: generate once, copy an existing Secret, or materialize
+# an ExternalSecret. The workerd pods mount the workload-namespace Secret.
+
+{{- $keyName := $state.cluster.keySecret }}
+{{- $keyFileKey := $state.cluster.keyFileKey }}
+
+{{- if and $state.cluster.enabled $state.cluster.externalSecret.enabled }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-cluster-key-es
+  annotations:
+    {{ setResourceNameAnnotation "cluster-key-external" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  readiness:
+    policy: DeriveFromObject
+  forProvider:
+    manifest:
+      apiVersion: external-secrets.io/v1
+      kind: ExternalSecret
+      metadata:
+        name: {{ $keyName }}
+        namespace: {{ $state.namespace }}
+        labels: {{ $state.labels | toJson }}
+      spec:
+        refreshInterval: 1h
+        secretStoreRef:
+          name: {{ $state.cluster.externalSecret.secretStore }}
+          kind: {{ $state.cluster.externalSecret.secretStoreKind }}
+        target:
+          name: {{ $keyName }}
+          creationPolicy: Owner
+        data:
+          - secretKey: {{ $keyFileKey }}
+            remoteRef:
+              key: {{ $state.cluster.externalSecret.remoteKey }}
+              {{- if $state.cluster.externalSecret.remoteProperty }}
+              property: {{ $state.cluster.externalSecret.remoteProperty }}
+              {{- end }}
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+
+{{- else if and $state.cluster.enabled (ne $state.cluster.existingSecret "") }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-cluster-key-copy
+  annotations:
+    {{ setResourceNameAnnotation "cluster-key-copy" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: {{ $keyName }}
+        namespace: {{ $state.namespace }}
+        labels: {{ $state.labels | toJson }}
+      type: Opaque
+  references:
+    - patchesFrom:
+        apiVersion: v1
+        kind: Secret
+        name: {{ $state.cluster.existingSecret }}
+        namespace: {{ $state.cluster.existingSecretNamespace }}
+        fieldPath: data.{{ $keyFileKey }}
+      toFieldPath: data.{{ $keyFileKey }}
+    - dependsOn:
+        apiVersion: v1
+        kind: Namespace
+        name: {{ $state.namespace }}
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+
+{{- else if and $state.cluster.enabled $state.cluster.generate }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-cluster-key-sa
+  annotations:
+    {{ setResourceNameAnnotation "cluster-key-sa" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: v1
+      kind: ServiceAccount
+      metadata:
+        name: {{ $state.name }}-cluster-key
+        namespace: {{ $state.namespace }}
+        labels: {{ $state.labels | toJson }}
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-cluster-key-role
+  annotations:
+    {{ setResourceNameAnnotation "cluster-key-role" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: Role
+      metadata:
+        name: {{ $state.name }}-cluster-key
+        namespace: {{ $state.namespace }}
+        labels: {{ $state.labels | toJson }}
+      rules:
+        - apiGroups: [""]
+          resources: ["secrets"]
+          verbs: ["get", "create"]
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-cluster-key-rb
+  annotations:
+    {{ setResourceNameAnnotation "cluster-key-rb" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: RoleBinding
+      metadata:
+        name: {{ $state.name }}-cluster-key
+        namespace: {{ $state.namespace }}
+        labels: {{ $state.labels | toJson }}
+      roleRef:
+        apiGroup: rbac.authorization.k8s.io
+        kind: Role
+        name: {{ $state.name }}-cluster-key
+      subjects:
+        - kind: ServiceAccount
+          name: {{ $state.name }}-cluster-key
+          namespace: {{ $state.namespace }}
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-cluster-key-job
+  annotations:
+    {{ setResourceNameAnnotation "cluster-key-job" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  readiness:
+    policy: DeriveFromCelQuery
+    celQuery: "has(object.status.succeeded) && object.status.succeeded > 0"
+  forProvider:
+    manifest:
+      apiVersion: batch/v1
+      kind: Job
+      metadata:
+        name: {{ $state.name }}-cluster-key
+        namespace: {{ $state.namespace }}
+        labels: {{ $state.labels | toJson }}
+      spec:
+        backoffLimit: 10
+        template:
+          metadata:
+            labels: {{ $state.labels | toJson }}
+          spec:
+            restartPolicy: OnFailure
+            serviceAccountName: {{ $state.name }}-cluster-key
+            securityContext:
+              runAsNonRoot: true
+              runAsUser: 100
+              runAsGroup: 101
+              seccompProfile:
+                type: RuntimeDefault
+            containers:
+              - name: generate
+                # renovate: datasource=docker depName=curlimages/curl
+                image: docker.io/curlimages/curl:8.23.0
+                command: ["sh", "-c"]
+                args:
+                  - |
+                    set -eu
+                    TOKEN=$(cat /var/run/secrets/kubernetes.io/serviceaccount/token)
+                    CACERT=/var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+                    API=https://kubernetes.default.svc
+                    NS={{ $state.namespace }}
+                    NAME={{ $keyName }}
+                    code=$(curl -sS -o /tmp/out -w '%{http_code}' --cacert "$CACERT" \
+                      -H "Authorization: Bearer $TOKEN" \
+                      "$API/api/v1/namespaces/$NS/secrets/$NAME" || true)
+                    if [ "$code" = "200" ]; then
+                      echo "cluster key Secret already exists"
+                      exit 0
+                    fi
+                    KEY=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+                    B64=$(printf '%s' "$KEY" | base64 | tr -d '\n')
+                    cat >/tmp/secret.json <<EOF
+                    {"apiVersion":"v1","kind":"Secret","metadata":{"name":"$NAME","namespace":"$NS"},"type":"Opaque","data":{"{{ $keyFileKey }}":"$B64"}}
+                    EOF
+                    curl -sS --fail --cacert "$CACERT" \
+                      -H "Authorization: Bearer $TOKEN" \
+                      -H "Content-Type: application/json" \
+                      -X POST --data-binary @/tmp/secret.json \
+                      "$API/api/v1/namespaces/$NS/secrets"
+                securityContext:
+                  allowPrivilegeEscalation: false
+                  readOnlyRootFilesystem: false
+                  capabilities:
+                    drop: [ALL]
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-cluster-key
+  annotations:
+    {{ setResourceNameAnnotation "cluster-key-observe" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies:
+    - Observe
+    - Delete
+  forProvider:
+    manifest:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: {{ $keyName }}
+        namespace: {{ $state.namespace }}
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+{{- end }}

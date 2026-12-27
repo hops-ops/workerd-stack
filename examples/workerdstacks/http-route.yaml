@@ -1,0 +1,18 @@
+apiVersion: hops.ops.com.ai/v1alpha1
+kind: WorkerdStack
+metadata:
+  name: workerd
+  namespace: default
+spec:
+  clusterName: production-cluster
+  aws:
+    enabled: true
+    region: us-east-2
+  httpRoute:
+    enabled: true
+    hostnames:
+      - workerd.example.com
+    parentRefs:
+      - name: platform
+        namespace: gateway
+        sectionName: https

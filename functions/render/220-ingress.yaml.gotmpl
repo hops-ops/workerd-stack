@@ -1,0 +1,82 @@
+# code: language=yaml
+#
+# Optional Ingress and Gateway HTTPRoute.
+
+{{- if $state.ingress.enabled }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-ingress
+  annotations:
+    {{ setResourceNameAnnotation "ingress" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: networking.k8s.io/v1
+      kind: Ingress
+      metadata:
+        name: {{ $state.name }}
+        namespace: {{ $state.namespace }}
+        labels: {{ $state.labels | toJson }}
+        {{- if $state.ingress.annotations }}
+        annotations: {{ $state.ingress.annotations | toJson }}
+        {{- end }}
+      spec:
+        {{- if $state.ingress.className }}
+        ingressClassName: {{ $state.ingress.className | quote }}
+        {{- end }}
+        rules:
+          - {{- if $state.ingress.host }}
+            host: {{ $state.ingress.host | quote }}
+            {{- end }}
+            http:
+              paths:
+                - path: {{ $state.ingress.path | quote }}
+                  pathType: Prefix
+                  backend:
+                    service:
+                      name: {{ $state.service.name }}
+                      port:
+                        number: {{ $state.service.port }}
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+{{- end }}
+
+{{- if $state.httpRoute.enabled }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-httproute
+  annotations:
+    {{ setResourceNameAnnotation "http-route" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: gateway.networking.k8s.io/v1
+      kind: HTTPRoute
+      metadata:
+        name: {{ $state.name }}
+        namespace: {{ $state.namespace }}
+        labels: {{ $state.labels | toJson }}
+      spec:
+        {{- if $state.httpRoute.parentRefs }}
+        parentRefs: {{ $state.httpRoute.parentRefs | toJson }}
+        {{- end }}
+        {{- if $state.httpRoute.hostnames }}
+        hostnames: {{ $state.httpRoute.hostnames | toJson }}
+        {{- end }}
+        rules:
+          - backendRefs:
+              - name: {{ $state.service.name }}
+                port: {{ $state.service.port }}
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+{{- end }}

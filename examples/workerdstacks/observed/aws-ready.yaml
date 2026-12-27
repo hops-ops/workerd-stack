@@ -1,0 +1,155 @@
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: workerd-namespace
+  namespace: default
+  annotations:
+    crossplane.io/composition-resource-name: namespace
+status:
+  conditions:
+    - type: Ready
+      status: "True"
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: workerd-sa
+  namespace: default
+  annotations:
+    crossplane.io/composition-resource-name: service-account
+status:
+  conditions:
+    - type: Ready
+      status: "True"
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: workerd-bundle
+  namespace: default
+  annotations:
+    crossplane.io/composition-resource-name: bundle-configmap
+status:
+  conditions:
+    - type: Ready
+      status: "True"
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: workerd-cluster-key-job
+  namespace: default
+  annotations:
+    crossplane.io/composition-resource-name: cluster-key-job
+status:
+  conditions:
+    - type: Ready
+      status: "True"
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: workerd-cluster-key
+  namespace: default
+  annotations:
+    crossplane.io/composition-resource-name: cluster-key-observe
+status:
+  conditions:
+    - type: Ready
+      status: "True"
+---
+apiVersion: s3.aws.m.upbound.io/v1beta1
+kind: Bucket
+metadata:
+  name: workerd-s3
+  namespace: default
+  annotations:
+    crossplane.io/composition-resource-name: s3-bucket
+status:
+  atProvider:
+    id: hops-workerd-production
+  conditions:
+    - type: Ready
+      status: "True"
+---
+apiVersion: s3.aws.m.upbound.io/v1beta1
+kind: BucketPublicAccessBlock
+metadata:
+  name: workerd-s3-pab
+  namespace: default
+  annotations:
+    crossplane.io/composition-resource-name: s3-bucket-pab
+status:
+  conditions:
+    - type: Ready
+      status: "True"
+---
+apiVersion: s3.aws.m.upbound.io/v1beta1
+kind: BucketServerSideEncryptionConfiguration
+metadata:
+  name: workerd-s3-encryption
+  namespace: default
+  annotations:
+    crossplane.io/composition-resource-name: s3-bucket-encryption
+status:
+  conditions:
+    - type: Ready
+      status: "True"
+---
+apiVersion: aws.hops.ops.com.ai/v1alpha1
+kind: PodIdentity
+metadata:
+  name: workerd-workerd
+  namespace: default
+  annotations:
+    crossplane.io/composition-resource-name: pod-identity
+status:
+  podIdentity:
+    role:
+      arn: arn:aws:iam::034489662075:role/workerd
+    association:
+      id: a-123
+      roleArn: arn:aws:iam::034489662075:role/workerd
+  conditions:
+    - type: Ready
+      status: "True"
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: workerd-deployment
+  namespace: default
+  annotations:
+    crossplane.io/composition-resource-name: workerd-deployment
+status:
+  atProvider:
+    manifest:
+      status:
+        readyReplicas: 3
+  conditions:
+    - type: Ready
+      status: "True"
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: workerd-http
+  namespace: default
+  annotations:
+    crossplane.io/composition-resource-name: http-service
+status:
+  conditions:
+    - type: Ready
+      status: "True"
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: workerd-headless
+  namespace: default
+  annotations:
+    crossplane.io/composition-resource-name: headless-service
+status:
+  conditions:
+    - type: Ready
+      status: "True"

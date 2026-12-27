@@ -1,0 +1,84 @@
+name: on-pr
+
+on:
+  pull_request:
+    branches:
+      - main
+    types:
+      - labeled
+      - opened
+      - reopened
+      - synchronize
+    paths:
+      - 'renovate.json'
+      - '.github/workflows/**'
+      - '.gitops/**'
+      - 'apis/**'
+      - 'examples/**'
+      - 'tests/**'
+      - 'functions/**'
+      - 'upbound.yaml'
+
+permissions:
+  packages: write
+  contents: write
+  issues: write
+  pull-requests: write
+  id-token: write
+
+jobs:
+  validate:
+    uses: hops-ops/workflows-crossplane/.github/workflows/validate.yaml@v3.2.0
+    with:
+      examples: |
+        [
+          { "example": "examples/workerdstacks/minimal.yaml" },
+          { "example": "examples/workerdstacks/standard.yaml" },
+          { "example": "examples/workerdstacks/aws.yaml" },
+          { "example": "examples/workerdstacks/existing-bucket.yaml" },
+          { "example": "examples/workerdstacks/rustfs.yaml" },
+          { "example": "examples/workerdstacks/http-route.yaml" },
+          { "example": "examples/workerdstacks/aws.yaml", "observed_resources": "examples/workerdstacks/observed/aws-ready.yaml" }
+        ]
+      api_path: apis/workerdstacks
+      error_on_missing_schemas: true
+
+  test:
+    uses: hops-ops/workflows-crossplane/.github/workflows/test.yaml@v3.2.0
+
+  e2e:
+    uses: hops-ops/workflows-crossplane/.github/workflows/e2e.yaml@v3.2.0
+    with:
+      aws: true
+      aws-use-oidc: true
+      aws-account-id: "034489662075"
+      aws-region: us-east-2
+      aws-role-duration-seconds: 7200
+      write-env-files: true
+      env-vars: |
+        {
+          "ADMIN_ROLE_ARN": "${{ vars.ADMIN_ROLE_ARN }}",
+          "PRIVATE_SUBNET_ID_A": "${{ vars.PRIVATE_SUBNET_ID_A }}",
+          "PRIVATE_SUBNET_ID_B": "${{ vars.PRIVATE_SUBNET_ID_B }}"
+        }
+      debug-resource-types: |
+        [
+          "workerdstacks.hops.ops.com.ai",
+          "autoeksclusters.aws.hops.ops.com.ai"
+        ]
+      delete-extra-resources: |
+        [
+          "autoeksclusters.aws.hops.ops.com.ai"
+        ]
+      timeout-minutes: 90
+      cleanup-timeout-minutes: 30
+      delete-extra-resources-timeout-minutes: 30
+
+  publish:
+    needs:
+      - validate
+      - test
+    uses: hops-ops/workflows-crossplane/.github/workflows/publish.yaml@v3.2.0
+    secrets: inherit
+    with:
+      tag: pr-${{ github.event.pull_request.number }}-${{ github.sha }}

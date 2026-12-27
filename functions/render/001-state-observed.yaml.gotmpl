@@ -1,0 +1,91 @@
+# code: language=yaml
+#
+# Observed slices from composed resources.
+
+{{- $observed := $.observed.resources | default dict }}
+
+{{- $readyOf := dict }}
+{{- $idOf := dict }}
+{{- $uidOf := dict }}
+{{- range $key, $entry := $observed }}
+  {{- $resource := $entry.resource | default dict }}
+  {{- $status := $resource.status | default dict }}
+  {{- $atProvider := $status.atProvider | default dict }}
+  {{- $ready := false }}
+  {{- range ($status.conditions | default list) }}
+    {{- if and (eq .type "Ready") (eq .status "True") }}
+      {{- $ready = true }}
+    {{- end }}
+  {{- end }}
+  {{- $readyOf = set $readyOf $key $ready }}
+  {{- $idOf = set $idOf $key ($atProvider.id | default "") }}
+  {{- $uidOf = set $uidOf $key ((($resource.metadata | default dict).uid | default "")) }}
+{{- end }}
+
+{{- $podIdentityEntry := get $observed "pod-identity" | default dict }}
+{{- $podIdentityResource := $podIdentityEntry.resource | default dict }}
+{{- $podIdentityStatus := ($podIdentityResource.status | default dict).podIdentity | default dict }}
+{{- $podIdentityRole := $podIdentityStatus.role | default dict }}
+{{- $podIdentityAssociation := $podIdentityStatus.association | default dict }}
+
+{{- $rustfsBucketsEntry := get $observed "rustfs-buckets-job" | default dict }}
+{{- $rustfsBucketsManifest := ((($rustfsBucketsEntry.resource | default dict).status | default dict).atProvider | default dict).manifest | default dict }}
+{{- $rustfsBucketsSucceeded := gt (int (($rustfsBucketsManifest.status | default dict).succeeded | default 0)) 0 }}
+
+{{- $smokeEntry := get $observed "e2e-smoke-job" | default dict }}
+{{- $smokeManifest := ((($smokeEntry.resource | default dict).status | default dict).atProvider | default dict).manifest | default dict }}
+{{- $smokeSucceeded := gt (int (($smokeManifest.status | default dict).succeeded | default 0)) 0 }}
+
+{{- $deployEntry := get $observed "workerd-deployment" | default dict }}
+{{- $deployManifest := ((($deployEntry.resource | default dict).status | default dict).atProvider | default dict).manifest | default dict }}
+{{- $deployStatus := $deployManifest.status | default dict }}
+{{- $deployReplicas := int ($deployStatus.readyReplicas | default 0) }}
+
+{{- $state = set $state "observed" (merge $state.observed (dict
+  "namespace" (dict "ready" (get $readyOf "namespace" | default false))
+  "serviceAccount" (dict "ready" (get $readyOf "service-account" | default false))
+  "clusterKey" (dict
+    "ready" (or (get $readyOf "cluster-key-secret" | default false) (get $readyOf "cluster-key-observe" | default false) (get $readyOf "cluster-key-copy" | default false) (get $readyOf "cluster-key-external" | default false))
+  )
+  "clusterKeyJob" (dict "ready" (get $readyOf "cluster-key-job" | default false))
+  "bundle" (dict "ready" (get $readyOf "bundle-configmap" | default false))
+  "deployment" (dict
+    "ready" (get $readyOf "workerd-deployment" | default false)
+    "replicas" $deployReplicas
+  )
+  "httpService" (dict "ready" (get $readyOf "http-service" | default false))
+  "headlessService" (dict "ready" (get $readyOf "headless-service" | default false))
+  "pdb" (dict "ready" (get $readyOf "pod-disruption-budget" | default false))
+  "networkPolicy" (dict "ready" (get $readyOf "network-policy" | default false))
+  "ingress" (dict "ready" (get $readyOf "ingress" | default false))
+  "httpRoute" (dict "ready" (get $readyOf "http-route" | default false))
+  "bucket" (dict
+    "ready" (get $readyOf "s3-bucket" | default false)
+    "id" (get $idOf "s3-bucket" | default "")
+  )
+  "bucketPab" (dict "ready" (get $readyOf "s3-bucket-pab" | default false))
+  "bucketEncryption" (dict "ready" (get $readyOf "s3-bucket-encryption" | default false))
+  "podIdentity" (dict
+    "ready" (get $readyOf "pod-identity" | default false)
+    "roleArn" ($podIdentityAssociation.roleArn | default ($podIdentityRole.arn | default ""))
+    "associationId" ($podIdentityAssociation.id | default "")
+  )
+  "awsCreds" (dict
+    "ready" (get $readyOf "aws-creds-secret" | default false)
+    "id" (get $uidOf "aws-creds-secret" | default "")
+  )
+  "rustfsCreds" (dict
+    "ready" (get $readyOf "rustfs-creds-secret" | default false)
+    "id" (get $uidOf "rustfs-creds-secret" | default "")
+  )
+  "rustfs" (dict "ready" (get $readyOf "rustfs-statefulset" | default false))
+  "rustfsService" (dict "ready" (get $readyOf "rustfs-service" | default false))
+  "rustfsBuckets" (dict
+    "ready" (get $readyOf "rustfs-buckets-job" | default false)
+    "succeeded" $rustfsBucketsSucceeded
+  )
+  "e2eSmoke" (dict
+    "ready" (get $readyOf "e2e-smoke-job" | default false)
+    "succeeded" $smokeSucceeded
+  )
+)) }}
