@@ -40,6 +40,11 @@
 {{- $deployManifest := ((($deployEntry.resource | default dict).status | default dict).atProvider | default dict).manifest | default dict }}
 {{- $deployStatus := $deployManifest.status | default dict }}
 {{- $deployReplicas := int ($deployStatus.readyReplicas | default 0) }}
+{{- $deployAvailable := int ($deployStatus.availableReplicas | default 0) }}
+{{- $deployReady := get $readyOf "workerd-deployment" | default false }}
+{{- if and (ge $deployReplicas (int $state.replicaCount)) (ge $deployAvailable (int $state.replicaCount)) }}
+  {{- $deployReady = true }}
+{{- end }}
 
 {{- $state = set $state "observed" (merge $state.observed (dict
   "namespace" (dict "ready" (get $readyOf "namespace" | default false))
@@ -50,7 +55,7 @@
   "clusterKeyJob" (dict "ready" (get $readyOf "cluster-key-job" | default false))
   "bundle" (dict "ready" (get $readyOf "bundle-configmap" | default false))
   "deployment" (dict
-    "ready" (get $readyOf "workerd-deployment" | default false)
+    "ready" $deployReady
     "replicas" $deployReplicas
   )
   "httpService" (dict "ready" (get $readyOf "http-service" | default false))

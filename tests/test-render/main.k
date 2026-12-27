@@ -260,15 +260,18 @@ _items = [
                     apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
                     kind = "Object"
                     metadata.name = "workerd-deployment"
-                    spec.forProvider.manifest = {
-                        apiVersion = "apps/v1"
-                        kind = "Deployment"
-                        spec = {
-                            replicas = 3
-                            minReadySeconds = 10
-                            strategy.rollingUpdate = {
-                                maxSurge = 1
-                                maxUnavailable = 0
+                    spec = {
+                        readiness.policy = "DeriveFromCelQuery"
+                        forProvider.manifest = {
+                            apiVersion = "apps/v1"
+                            kind = "Deployment"
+                            spec = {
+                                replicas = 3
+                                minReadySeconds = 10
+                                strategy.rollingUpdate = {
+                                    maxSurge = 1
+                                    maxUnavailable = 0
+                                }
                             }
                         }
                     }
