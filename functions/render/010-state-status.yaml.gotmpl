@@ -1,0 +1,115 @@
+# code: language=yaml
+#
+# Compute XR status from observed slices.
+
+{{- $obs := $state.observed }}
+{{- $namespaceReady := $obs.namespace.ready | default false }}
+{{- $saReady := $obs.serviceAccount.ready | default false }}
+{{- $keyReady := true }}
+{{- if $state.cluster.enabled }}
+  {{- $keyReady = $obs.clusterKey.ready | default false }}
+{{- end }}
+{{- $deployReady := $obs.deployment.ready | default false }}
+{{- $httpReady := $obs.httpService.ready | default false }}
+{{- $bundleReady := true }}
+{{- if $state.bundle.compose }}
+  {{- $bundleReady = $obs.bundle.ready | default false }}
+{{- end }}
+
+{{- $awsReady := true }}
+{{- if $state.aws.enabled }}
+  {{- $awsReady = $obs.bucket.ready }}
+  {{- if $state.aws.podIdentity.enabled }}
+    {{- $awsReady = and $awsReady $obs.podIdentity.ready }}
+  {{- end }}
+  {{- if ne ($state.aws.credentialsSecretRef.localName | default "") "" }}
+    {{- $awsReady = and $awsReady $obs.awsCreds.ready }}
+  {{- end }}
+{{- end }}
+
+{{- $rustfsReady := true }}
+{{- if $state.rustfs.enabled }}
+  {{- $rustfsReady = and $obs.rustfsCreds.ready $obs.rustfs.ready $obs.rustfsService.ready $obs.rustfsBuckets.succeeded }}
+{{- end }}
+
+{{- $headlessReady := true }}
+{{- if $state.cluster.enabled }}
+  {{- $headlessReady = $obs.headlessService.ready | default false }}
+{{- end }}
+
+{{- $ingressReady := true }}
+{{- if $state.ingress.enabled }}
+  {{- $ingressReady = $obs.ingress.ready | default false }}
+{{- end }}
+{{- $httpRouteReady := true }}
+{{- if $state.httpRoute.enabled }}
+  {{- $httpRouteReady = $obs.httpRoute.ready | default false }}
+{{- end }}
+
+{{- $smokeReady := true }}
+{{- if $state.e2eSmoke }}
+  {{- $smokeReady = $obs.e2eSmoke.succeeded | default false }}
+{{- end }}
+
+{{- $serviceUrl := printf "http://%s.%s.svc.cluster.local:%v" $state.service.name $state.namespace $state.service.port }}
+
+{{- $bucketStatus := dict "name" "" "id" "" "ready" false }}
+{{- $podIdentityStatus := dict "roleArn" "" "associationId" "" "ready" false }}
+{{- if $state.aws.enabled }}
+  {{- $bucketStatus = dict
+    "name" $state.aws.bucketName
+    "id" ($obs.bucket.id | default "")
+    "ready" ($obs.bucket.ready | default false)
+  }}
+  {{- $podIdentityStatus = dict
+    "roleArn" ($obs.podIdentity.roleArn | default "")
+    "associationId" ($obs.podIdentity.associationId | default "")
+    "ready" ($obs.podIdentity.ready | default false)
+  }}
+{{- else if $state.rustfs.enabled }}
+  {{- $bucketStatus = dict
+    "name" $state.rustfs.bucket
+    "id" $state.rustfs.bucket
+    "ready" $rustfsReady
+  }}
+{{- else if ne $state.cluster.bucket "" }}
+  {{- $bucketStatus = dict
+    "name" $state.cluster.bucket
+    "id" $state.cluster.bucket
+    "ready" true
+  }}
+{{- end }}
+
+{{- $rustfsStatus := dict "endpoint" "" "credentialsSecret" "" "ready" false }}
+{{- if $state.rustfs.enabled }}
+  {{- $rustfsStatus = dict
+    "endpoint" $state.rustfs.endpoint
+    "credentialsSecret" $state.rustfs.name
+    "ready" $rustfsReady
+  }}
+{{- end }}
+
+{{- $state = set $state "status" (dict
+  "ready" (and $namespaceReady $saReady $keyReady $bundleReady $deployReady $httpReady $headlessReady $awsReady $rustfsReady $ingressReady $httpRouteReady $smokeReady)
+  "namespace" $state.namespace
+  "service" (dict
+    "name" $state.service.name
+    "namespace" $state.namespace
+    "port" $state.service.port
+    "url" $serviceUrl
+  )
+  "cluster" (dict
+    "enabled" $state.cluster.enabled
+    "bucket" $state.cluster.bucket
+    "headlessService" $state.headlessService
+    "keySecret" $state.cluster.keySecret
+  )
+  "bucket" $bucketStatus
+  "podIdentity" $podIdentityStatus
+  "rustfs" $rustfsStatus
+  "deployment" (dict
+    "name" $state.name
+    "ready" $deployReady
+    "replicas" ($obs.deployment.replicas | default 0)
+  )
+) }}

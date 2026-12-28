@@ -1,0 +1,89 @@
+# code: language=yaml
+#
+# EKS Pod Identity so the workerd ServiceAccount can use the cluster bucket.
+# Permissions match Cloudflare's EKS guide plus multipart uploads used by
+# large Durable Object snapshots. Conditional writes use If-Match /
+# If-None-Match on PutObject and need no extra IAM action.
+
+{{- if and $state.aws.enabled $state.aws.podIdentity.enabled }}
+{{- $aws := $state.aws }}
+---
+apiVersion: aws.hops.ops.com.ai/v1alpha1
+kind: PodIdentity
+metadata:
+  name: {{ $state.podIdentity.name }}
+  annotations:
+    {{ setResourceNameAnnotation "pod-identity" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  clusterName: {{ $state.clusterName }}
+  region: {{ $aws.region }}
+  providerConfigRef:
+    name: {{ $state.awsProviderConfigRef.name }}
+    kind: {{ $state.awsProviderConfigRef.kind }}
+  {{- if $aws.rolePrefix }}
+  rolePrefix: {{ $aws.rolePrefix }}
+  {{- end }}
+  {{- if $aws.permissionsBoundaryArn }}
+  permissionsBoundaryArn: {{ $aws.permissionsBoundaryArn }}
+  {{- end }}
+  serviceAccount:
+    name: {{ $state.serviceAccount.name }}
+    namespace: {{ $state.serviceAccount.namespace }}
+  inlinePolicy:
+    - name: workerd-s3
+      policy: |
+        {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "WorkerdBucket",
+              "Effect": "Allow",
+              "Action": [
+                "s3:ListBucket",
+                "s3:GetBucketLocation",
+                "s3:ListBucketMultipartUploads"
+              ],
+              "Resource": "arn:aws:s3:::{{ $aws.bucketName }}"
+            },
+            {
+              "Sid": "WorkerdObjects",
+              "Effect": "Allow",
+              "Action": [
+                "s3:GetObject",
+                "s3:PutObject",
+                "s3:DeleteObject",
+                "s3:AbortMultipartUpload",
+                "s3:ListMultipartUploadParts"
+              ],
+              "Resource": "arn:aws:s3:::{{ $aws.bucketName }}/*"
+            }
+          ]
+        }
+  labels: {{ $state.labels | toJson }}
+  tags: {{ $state.tags | toJson }}
+
+{{- if and $state.observed.deployment.ready $state.observed.podIdentity.ready }}
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-workerd-before-pod-identity
+  annotations:
+    {{ setResourceNameAnnotation "usage-workerd-pod-identity" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  replayDeletion: true
+  of:
+    apiVersion: aws.hops.ops.com.ai/v1alpha1
+    kind: PodIdentity
+    resourceRef:
+      name: {{ $state.podIdentity.name }}
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-deployment
+{{- end }}
+{{- end }}

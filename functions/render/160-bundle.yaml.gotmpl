@@ -1,0 +1,32 @@
+# code: language=yaml
+#
+# Worker bundle ConfigMap mounted at /app when using the official workerd image.
+# ConfigMap keys are f0, f1, ... because file paths may contain "/".
+
+{{- if $state.bundle.compose }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-bundle
+  annotations:
+    {{ setResourceNameAnnotation "bundle-configmap" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: {{ $state.bundle.configMap }}
+        namespace: {{ $state.namespace }}
+        labels: {{ $state.labels | toJson }}
+      data:
+        {{- range $i, $file := $state.bundle.files }}
+        {{ printf "f%d" $i | quote }}: {{ $file.content | quote }}
+        {{- end }}
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+{{- end }}

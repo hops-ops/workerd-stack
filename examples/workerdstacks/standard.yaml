@@ -1,0 +1,55 @@
+apiVersion: hops.ops.com.ai/v1alpha1
+kind: WorkerdStack
+metadata:
+  name: workerd
+  namespace: default
+spec:
+  clusterName: production-cluster
+  namespace: workerd
+  replicaCount: 3
+  aws:
+    enabled: true
+    region: us-east-2
+    bucketName: hops-workerd-production
+  labels:
+    team: platform
+  bundle:
+    files:
+      - path: wrangler.json
+        content: |
+          {
+            "name": "counter",
+            "main": "src/index.js",
+            "compatibility_date": "2026-01-01",
+            "no_bundle": true,
+            "durable_objects": {
+              "bindings": [{ "name": "COUNTER", "class_name": "Counter" }]
+            },
+            "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Counter"] }]
+          }
+      - path: src/index.js
+        content: |
+          import { DurableObject } from "cloudflare:workers";
+          export class Counter extends DurableObject {
+            async fetch() {
+              const count = ((await this.ctx.storage.get("count")) ?? 0) + 1;
+              await this.ctx.storage.put("count", count);
+              return Response.json({ count });
+            }
+          }
+          export default {
+            async fetch(request, env) {
+              const { pathname } = new URL(request.url);
+              if (pathname === "/") return new Response("hello world\n");
+              const name = pathname.match(/^\/counter\/([^/]+)$/)?.[1];
+              if (!name) return new Response("not found\n", { status: 404 });
+              const stub = env.COUNTER.get(env.COUNTER.idFromName(name));
+              return stub.fetch(request);
+            },
+          };
+  ingress:
+    enabled: true
+    className: alb
+    host: workerd.example.com
+    annotations:
+      alb.ingress.kubernetes.io/target-type: ip

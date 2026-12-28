@@ -1,0 +1,11 @@
+apiVersion: hops.ops.com.ai/v1alpha1
+kind: WorkerdStack
+metadata:
+  name: workerd
+  namespace: default
+spec:
+  clusterName: my-cluster
+  rustfs:
+    enabled: true
+    credentialsSecretRef:
+      name: workerd-rustfs-credentials

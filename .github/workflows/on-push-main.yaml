@@ -1,0 +1,82 @@
+name: on-push-main
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/on-push-main.yaml'
+      - '.github/workflows/on-version-tagged.yaml'
+      - '.gitops/**'
+      - 'apis/**'
+      - 'examples/**'
+      - 'functions/**'
+      - 'tests/**'
+      - 'upbound.yaml'
+
+permissions:
+  packages: write
+  contents: write
+  issues: write
+  pull-requests: write
+  id-token: write
+
+jobs:
+  validate:
+    uses: hops-ops/workflows-crossplane/.github/workflows/validate.yaml@v3.2.0
+    with:
+      examples: |
+        [
+          { "example": "examples/workerdstacks/minimal.yaml" },
+          { "example": "examples/workerdstacks/standard.yaml" },
+          { "example": "examples/workerdstacks/aws.yaml" },
+          { "example": "examples/workerdstacks/existing-bucket.yaml" },
+          { "example": "examples/workerdstacks/rustfs.yaml" },
+          { "example": "examples/workerdstacks/http-route.yaml" },
+          { "example": "examples/workerdstacks/aws.yaml", "observed_resources": "examples/workerdstacks/observed/aws-ready.yaml" }
+        ]
+      api_path: apis/workerdstacks
+      error_on_missing_schemas: true
+
+  test:
+    uses: hops-ops/workflows-crossplane/.github/workflows/test.yaml@v3.2.0
+
+  e2e:
+    uses: hops-ops/workflows-crossplane/.github/workflows/e2e.yaml@v3.2.0
+    with:
+      aws: true
+      aws-use-oidc: true
+      aws-account-id: "034489662075"
+      aws-region: us-east-2
+      aws-role-duration-seconds: 7200
+      write-env-files: true
+      env-vars: |
+        {
+          "ADMIN_ROLE_ARN": "${{ vars.ADMIN_ROLE_ARN || 'arn:aws:iam::034489662075:role/aws-reserved/sso.amazonaws.com/us-east-2/AWSReservedSSO_AdminAccess_e8d960044a7864f6' }}",
+          "PRIVATE_SUBNET_ID_A": "${{ vars.PRIVATE_SUBNET_ID_A || 'subnet-0ba2f584c25e9435d' }}",
+          "PRIVATE_SUBNET_ID_B": "${{ vars.PRIVATE_SUBNET_ID_B || 'subnet-02e4d512f8859e684' }}"
+        }
+      debug-resource-types: |
+        [
+          "workerdstacks.hops.ops.com.ai",
+          "autoeksclusters.aws.hops.ops.com.ai"
+        ]
+      delete-extra-resources: |
+        [
+          "autoeksclusters.aws.hops.ops.com.ai"
+        ]
+      timeout-minutes: 90
+      cleanup-timeout-minutes: 30
+      delete-extra-resources-timeout-minutes: 30
+
+  version-and-tag:
+    name: Version and Tag
+    needs:
+      - validate
+      - test
+      - e2e
+    uses: unbounded-tech/workflow-vnext-tag/.github/workflows/workflow.yaml@v1.22.4
+    secrets:
+      DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
+    with:
+      useDeployKey: true

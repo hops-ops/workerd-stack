@@ -1,0 +1,265 @@
+# code: language=yaml
+#
+# In-cluster RustFS for local/dev clustering, matching Cloudflare's
+# samples/kubernetes demo bucket.
+
+{{- if $state.rustfs.enabled }}
+{{- $r := $state.rustfs }}
+{{- $creds := $r.credentialsSecretRef }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-rustfs-creds
+  annotations:
+    {{ setResourceNameAnnotation "rustfs-creds-secret" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: {{ $r.name }}
+        namespace: {{ $state.namespace }}
+        labels: {{ $state.labels | toJson }}
+      type: Opaque
+      data:
+        AWS_REGION: {{ "us-east-1" | b64enc | quote }}
+        S3_ENDPOINT: {{ $r.endpoint | b64enc | quote }}
+  references:
+    - patchesFrom:
+        apiVersion: v1
+        kind: Secret
+        name: {{ $creds.name }}
+        namespace: {{ $creds.namespace }}
+        fieldPath: data.RUSTFS_ACCESS_KEY
+      toFieldPath: data.RUSTFS_ACCESS_KEY
+    - patchesFrom:
+        apiVersion: v1
+        kind: Secret
+        name: {{ $creds.name }}
+        namespace: {{ $creds.namespace }}
+        fieldPath: data.RUSTFS_SECRET_KEY
+      toFieldPath: data.RUSTFS_SECRET_KEY
+    - patchesFrom:
+        apiVersion: v1
+        kind: Secret
+        name: {{ $creds.name }}
+        namespace: {{ $creds.namespace }}
+        fieldPath: data.RUSTFS_ACCESS_KEY
+      toFieldPath: data.AWS_ACCESS_KEY_ID
+    - patchesFrom:
+        apiVersion: v1
+        kind: Secret
+        name: {{ $creds.name }}
+        namespace: {{ $creds.namespace }}
+        fieldPath: data.RUSTFS_SECRET_KEY
+      toFieldPath: data.AWS_SECRET_ACCESS_KEY
+    - dependsOn:
+        apiVersion: v1
+        kind: Namespace
+        name: {{ $state.namespace }}
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+
+{{- if ne $state.observed.rustfsCreds.id "" }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-rustfs
+  annotations:
+    {{ setResourceNameAnnotation "rustfs-statefulset" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  readiness:
+    policy: DeriveFromCelQuery
+    celQuery: "has(object.status.readyReplicas) && object.status.readyReplicas == object.spec.replicas"
+  forProvider:
+    manifest:
+      apiVersion: apps/v1
+      kind: StatefulSet
+      metadata:
+        name: {{ $r.name }}
+        namespace: {{ $state.namespace }}
+        labels: {{ mergeOverwrite (dict) $state.labels (dict "app" $r.name) | toJson }}
+      spec:
+        serviceName: {{ $r.name }}
+        replicas: 1
+        selector:
+          matchLabels:
+            app: {{ $r.name }}
+        template:
+          metadata:
+            labels:
+              app: {{ $r.name }}
+          spec:
+            securityContext:
+              runAsNonRoot: true
+              runAsUser: 10001
+              runAsGroup: 10001
+              fsGroup: 10001
+              seccompProfile:
+                type: RuntimeDefault
+            containers:
+              - name: rustfs
+                # renovate: datasource=docker depName=rustfs/rustfs
+                image: docker.io/rustfs/rustfs:1.0.6
+                imagePullPolicy: IfNotPresent
+                ports:
+                  - name: s3
+                    containerPort: 9000
+                securityContext:
+                  allowPrivilegeEscalation: false
+                  readOnlyRootFilesystem: true
+                  capabilities:
+                    drop: [ALL]
+                resources:
+                  requests:
+                    cpu: 100m
+                    memory: 256Mi
+                env:
+                  - name: RUSTFS_ACCESS_KEY
+                    valueFrom:
+                      secretKeyRef:
+                        name: {{ $r.name }}
+                        key: RUSTFS_ACCESS_KEY
+                  - name: RUSTFS_SECRET_KEY
+                    valueFrom:
+                      secretKeyRef:
+                        name: {{ $r.name }}
+                        key: RUSTFS_SECRET_KEY
+                  - name: RUSTFS_OBS_LOG_DIRECTORY
+                    value: ""
+                  - name: RUSTFS_CONSOLE_ENABLE
+                    value: "false"
+                  - name: RUSTFS_CHECK_UPDATE
+                    value: "false"
+                readinessProbe:
+                  httpGet:
+                    path: /health/ready
+                    port: s3
+                  periodSeconds: 5
+                volumeMounts:
+                  - name: data
+                    mountPath: /data
+        volumeClaimTemplates:
+          - metadata:
+              name: data
+            spec:
+              accessModes: [ReadWriteOnce]
+              {{- if $r.persistence.storageClassName }}
+              storageClassName: {{ $r.persistence.storageClassName | quote }}
+              {{- end }}
+              resources:
+                requests:
+                  storage: {{ $r.persistence.size | quote }}
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-rustfs-svc
+  annotations:
+    {{ setResourceNameAnnotation "rustfs-service" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: {{ $r.name }}
+        namespace: {{ $state.namespace }}
+        labels: {{ $state.labels | toJson }}
+      spec:
+        selector:
+          app: {{ $r.name }}
+        ports:
+          - name: s3
+            port: 9000
+            targetPort: s3
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+{{- end }}
+
+{{- if $state.observed.rustfs.ready }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-rustfs-bucket
+  annotations:
+    {{ setResourceNameAnnotation "rustfs-buckets-job" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  readiness:
+    policy: DeriveFromCelQuery
+    celQuery: "has(object.status.succeeded) && object.status.succeeded > 0"
+  forProvider:
+    manifest:
+      apiVersion: batch/v1
+      kind: Job
+      metadata:
+        name: {{ $state.name }}-rustfs-bucket
+        namespace: {{ $state.namespace }}
+        labels: {{ mergeOverwrite (dict) $state.labels (dict "app" (printf "%s-bucket" $r.name)) | toJson }}
+      spec:
+        backoffLimit: 30
+        template:
+          metadata:
+            labels:
+              app: {{ printf "%s-bucket" $r.name }}
+          spec:
+            restartPolicy: OnFailure
+            securityContext:
+              runAsNonRoot: true
+              runAsUser: 100
+              runAsGroup: 101
+              seccompProfile:
+                type: RuntimeDefault
+            containers:
+              - name: create-bucket
+                # renovate: datasource=docker depName=curlimages/curl
+                image: docker.io/curlimages/curl:8.23.0
+                args:
+                  - --fail
+                  - --silent
+                  - --show-error
+                  - --retry=60
+                  - --retry-delay=2
+                  - --retry-all-errors
+                  - --aws-sigv4=aws:amz:us-east-1:s3
+                  - --user=$(ACCESS_KEY):$(SECRET_KEY)
+                  - --request=PUT
+                  - {{ printf "http://%s:9000/%s" $r.name $r.bucket }}
+                securityContext:
+                  allowPrivilegeEscalation: false
+                  readOnlyRootFilesystem: true
+                  capabilities:
+                    drop: [ALL]
+                env:
+                  - name: ACCESS_KEY
+                    valueFrom:
+                      secretKeyRef:
+                        name: {{ $r.name }}
+                        key: RUSTFS_ACCESS_KEY
+                  - name: SECRET_KEY
+                    valueFrom:
+                      secretKeyRef:
+                        name: {{ $r.name }}
+                        key: RUSTFS_SECRET_KEY
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+{{- end }}
+{{- end }}

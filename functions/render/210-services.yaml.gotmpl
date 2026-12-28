@@ -1,0 +1,137 @@
+# code: language=yaml
+#
+# HTTP Service (8787), headless cluster Service, PDB, NetworkPolicy.
+
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-http
+  annotations:
+    {{ setResourceNameAnnotation "http-service" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: {{ $state.service.name }}
+        namespace: {{ $state.namespace }}
+        labels: {{ $state.labels | toJson }}
+      spec:
+        type: {{ $state.service.type }}
+        selector:
+          app: {{ $state.name }}
+        ports:
+          - name: http
+            port: {{ $state.service.port }}
+            targetPort: http
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+
+{{- if $state.cluster.enabled }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-headless
+  annotations:
+    {{ setResourceNameAnnotation "headless-service" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: {{ $state.headlessService }}
+        namespace: {{ $state.namespace }}
+        labels: {{ $state.labels | toJson }}
+      spec:
+        clusterIP: None
+        publishNotReadyAddresses: true
+        selector:
+          app: {{ $state.name }}
+        ports:
+          - name: cluster
+            port: 7000
+            targetPort: cluster
+          - name: http
+            port: 8787
+            targetPort: http
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+{{- end }}
+
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-pdb
+  annotations:
+    {{ setResourceNameAnnotation "pod-disruption-budget" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: policy/v1
+      kind: PodDisruptionBudget
+      metadata:
+        name: {{ $state.name }}
+        namespace: {{ $state.namespace }}
+        labels: {{ $state.labels | toJson }}
+      spec:
+        maxUnavailable: 1
+        selector:
+          matchLabels:
+            app: {{ $state.name }}
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+
+{{- if $state.networkPolicy.enabled }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-netpol
+  annotations:
+    {{ setResourceNameAnnotation "network-policy" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: {{ printf "%s-cluster-port" $state.name }}
+        namespace: {{ $state.namespace }}
+        labels: {{ $state.labels | toJson }}
+      spec:
+        podSelector:
+          matchLabels:
+            app: {{ $state.name }}
+        policyTypes:
+          - Ingress
+        ingress:
+          - ports:
+              - port: 8787
+          {{- if $state.cluster.enabled }}
+          - from:
+              - podSelector:
+                  matchLabels:
+                    app: {{ $state.name }}
+            ports:
+              - port: 7000
+          {{- end }}
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+{{- end }}

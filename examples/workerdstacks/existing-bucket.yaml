@@ -1,0 +1,16 @@
+apiVersion: hops.ops.com.ai/v1alpha1
+kind: WorkerdStack
+metadata:
+  name: workerd
+  namespace: default
+spec:
+  clusterName: production-cluster
+  replicaCount: 3
+  cluster:
+    bucket: s3://my-workerd-bucket/prod
+    key:
+      existingSecret: workerd-cluster
+      generate: false
+  credentials:
+    existingSecret: workerd-aws
+  region: us-east-2

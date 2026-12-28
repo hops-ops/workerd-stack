@@ -1,0 +1,71 @@
+# code: language=yaml
+#
+# When the XR is labeled hops.ops.com.ai/e2etest=true, run an in-cluster Job
+# that waits for the HTTP Service and checks the Worker (and Durable Object
+# counter when the e2e bundle is mounted).
+
+{{- if and $state.e2eSmoke $state.observed.deployment.ready $state.observed.httpService.ready }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-e2e-smoke
+  annotations:
+    {{ setResourceNameAnnotation "e2e-smoke-job" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  readiness:
+    policy: DeriveFromCelQuery
+    celQuery: "has(object.status.succeeded) && object.status.succeeded > 0"
+  forProvider:
+    manifest:
+      apiVersion: batch/v1
+      kind: Job
+      metadata:
+        name: {{ $state.name }}-e2e-smoke
+        namespace: {{ $state.namespace }}
+        labels: {{ $state.labels | toJson }}
+      spec:
+        backoffLimit: 40
+        template:
+          metadata:
+            labels: {{ $state.labels | toJson }}
+          spec:
+            restartPolicy: OnFailure
+            securityContext:
+              runAsNonRoot: true
+              runAsUser: 100
+              runAsGroup: 101
+              seccompProfile:
+                type: RuntimeDefault
+            containers:
+              - name: smoke
+                # renovate: datasource=docker depName=curlimages/curl
+                image: docker.io/curlimages/curl:8.23.0
+                command: ["sh", "-c"]
+                args:
+                  - |
+                    set -eu
+                    URL={{ printf "http://%s.%s.svc.cluster.local:%v" $state.service.name $state.namespace $state.service.port | quote }}
+                    i=0
+                    until curl -fsS "$URL/" >/tmp/root; do
+                      i=$((i+1))
+                      if [ "$i" -gt 90 ]; then
+                        echo "worker did not become reachable"
+                        exit 1
+                      fi
+                      sleep 2
+                    done
+                    cat /tmp/root
+                    curl -fsS "$URL/counter/e2e" >/tmp/counter
+                    cat /tmp/counter
+                    grep -q '"count"' /tmp/counter
+                securityContext:
+                  allowPrivilegeEscalation: false
+                  capabilities:
+                    drop: [ALL]
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+{{- end }}
